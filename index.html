@@ -279,6 +279,7 @@
   .seg button{flex:1; border:0; background:transparent; padding:8px 6px; border-radius:9px; font-size:13px; font-weight:600; cursor:pointer; color:var(--muted); white-space:nowrap;}
   .seg button[aria-pressed="true"]{background:var(--surface); color:var(--ink); box-shadow:0 1px 3px rgba(18,28,38,.15);}
   .seg button:disabled{opacity:.4; cursor:not-allowed;}
+  .seg button .emb-swatch{display:block; height:19px; width:auto; margin:0 auto;}
 
   .chips{display:flex; flex-wrap:wrap; gap:6px;}
   .chip{
@@ -573,7 +574,7 @@
             <div class="seg" id="fontSeg">
               <button data-v="caveat" aria-pressed="true" style="font-family:Caveat, cursive; font-size:18px; padding:4px 6px;">Caveat</button>
               <button data-v="marker" aria-pressed="false" style="font-family:'Permanent Marker', cursive; font-size:14px;">Marker</button>
-              <button data-v="label" aria-pressed="false" style="font-family:'Pathway Gothic One', sans-serif; font-size:16px; letter-spacing:.14em;" data-i18n="fontLabel"></button>
+              <button data-v="label" aria-pressed="false"><img class="emb-swatch" id="embSwatch" alt=""><span class="sr" data-i18n="fontLabel"></span></button>
               <button data-v="thermal" aria-pressed="false" style="font-family:'IBM Plex Mono', monospace; font-size:13px; font-weight:500;" data-i18n="fontThermal"></button>
             </div>
           </div>
@@ -883,7 +884,7 @@ const I18N = {
     prefer:'Preferred for filling', extra:'+{n} filler copies',
   }
 };
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 let lang = 'tr';
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 function t(key, vars){
@@ -923,7 +924,7 @@ function applyLang(l){
   $('appVersion').textContent = `Rangers Instant · ${t('version')} ${APP_VERSION}`;
   document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   store('lang', lang);
-  buildFormats(); buildPresets(); buildSwatches(); updateFormatInfo(); renderQueue(); refreshSheets();
+  buildFormats(); buildPresets(); buildSwatches(); updateFormatInfo(); renderQueue(); refreshSheets(); paintLabelSwatch();
 }
 
 /* =========================================================
@@ -1756,46 +1757,198 @@ function drawCaption(g, G, k){
   g.restore();
 }
 
-// embossed label-maker tape (Dymo style): coloured tape, thin condensed capitals
-// pressed in one by one, so spacing and baseline wander and the plastic whitens
-function drawLabel(g, text, cx, cy, len, thick, rot, k){
-  const tape = st.ink === 'navy' ? INKS.navy : st.ink === 'red' ? INKS.red : '#1d1f22';
-  const chars = [...text.toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')];
-  let size = thick * .34 * k;
-  const font = s => `400 ${s}px 'Pathway Gothic One', 'Arial Narrow', sans-serif`;
-  const jit = chars.map((c, i) => ({dx:(rand01(i * 2.9 + 4) - .5) * .1, dy:(rand01(i * 5.3 + 2) - .5) * .08, a:.84 + rand01(i * 1.7 + 9) * .14, r:(rand01(i * 8.3 + 1) - .5) * .03}));
+// embossed label-maker tape: our own lettering, drawn as strokes so it stays sharp at any size.
+// Glyphs: cap height = 1, y grows down, baseline at y = 1; marks sit above 0 or below 1.
+// Paths are stroke centrelines in SVG syntax (Path2D reads them directly).
+const EMB_SW = .135;
+const embDot = (x, y) => `M${x - .015} ${y}a.015 .015 0 1 0 .03 0a.015 .015 0 1 0 -.03 0`;
+const embRing = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+const embStar = () => { let d = ''; for (let i = 0; i < 10; i++){ const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .19 : .44; d += (i ? 'L' : 'M') + (.42 + r * Math.cos(a)).toFixed(3) + ' ' + (.56 + r * Math.sin(a)).toFixed(3); } return d + 'Z'; };
+const EMB_S = 'M.505 .13A.26 .26 0 0 0 .02 .26C.02 .46 .54 .54 .54 .74A.26 .26 0 0 1 .055 .87';
+const EMB_GLYPHS = {
+  A:[.64, 'M0 1L.32 0L.64 1M.115 .64H.525'],
+  B:[.56, 'M0 0V1M0 0H.27A.24 .24 0 0 1 .27 .48H0M.27 .48H.3A.26 .26 0 0 1 .3 1H0'],
+  C:[.6, 'M.572 .173A.3 .3 0 0 0 0 .3V.7A.3 .3 0 0 0 .572 .827'],
+  D:[.6, 'M0 0V1H.25A.35 .35 0 0 0 .6 .65V.35A.35 .35 0 0 0 .25 0Z'],
+  E:[.52, 'M.52 0H0V1H.52M0 .48H.42'],
+  F:[.5, 'M.5 0H0V1M0 .48H.4'],
+  G:[.6, 'M.572 .173A.3 .3 0 0 0 0 .3V.7A.3 .3 0 0 0 .6 .7V.52H.34'],
+  H:[.58, 'M0 0V1M.58 0V1M0 .48H.58'],
+  I:[.36, 'M.18 0V1M0 0H.36M0 1H.36'],
+  J:[.5, 'M.2 0H.5V.72A.25 .28 0 0 1 0 .72'],
+  K:[.58, 'M0 0V1M.56 0L0 .62M.18 .42L.58 1'],
+  L:[.5, 'M0 0V1H.5'],
+  M:[.7, 'M0 1V0L.35 .62L.7 0V1'],
+  N:[.6, 'M0 1V0L.6 1V0'],
+  O:[.62, 'M0 .31A.31 .31 0 0 1 .62 .31V.69A.31 .31 0 0 1 0 .69Z'],
+  P:[.56, 'M0 1V0H.3A.26 .26 0 0 1 .3 .52H0'],
+  Q:[.62, 'M0 .31A.31 .31 0 0 1 .62 .31V.69A.31 .31 0 0 1 0 .69ZM.38 .74L.64 1.04'],
+  R:[.58, 'M0 1V0H.3A.26 .26 0 0 1 .3 .52H0M.26 .52L.58 1'],
+  S:[.56, EMB_S],
+  T:[.6, 'M0 0H.6M.3 0V1'],
+  U:[.58, 'M0 0V.71A.29 .29 0 0 0 .58 .71V0'],
+  V:[.62, 'M0 0L.31 1L.62 0'],
+  W:[.8, 'M0 0L.18 1L.4 .3L.62 1L.8 0'],
+  X:[.6, 'M0 0L.6 1M.6 0L0 1'],
+  Y:[.62, 'M0 0L.31 .52L.62 0M.31 .52V1'],
+  Z:[.56, 'M0 0H.56L0 1H.56'],
+  0:[.56, 'M0 .28A.28 .28 0 0 1 .56 .28V.72A.28 .28 0 0 1 0 .72Z'],
+  1:[.5, 'M.06 .2L.28 0V1M.04 1H.52'],
+  2:[.56, 'M.024 .215A.26 .26 0 0 1 .54 .26C.54 .48 .2 .68 .02 1H.56'],
+  3:[.55, 'M.062 .12A.24 .24 0 1 1 .228 .476M.233 .464A.27 .27 0 1 1 .046 .865'],
+  4:[.58, 'M.42 1V0L0 .7H.58'],
+  5:[.56, 'M.52 0H.09L.05 .507A.3 .3 0 1 1 .05 .893'],
+  6:[.58, 'M.46 .02C.2 .12 0 .38 0 .7M0 .7A.29 .29 0 1 0 .58 .7A.29 .29 0 1 0 0 .7'],
+  7:[.56, 'M.02 0H.56L.22 1'],
+  8:[.56, 'M.05 .25A.23 .24 0 1 0 .51 .25A.23 .24 0 1 0 .05 .25M.01 .73A.27 .27 0 1 0 .55 .73A.27 .27 0 1 0 .01 .73'],
+  9:[.58, 'M.58 .3A.29 .29 0 1 0 0 .3A.29 .29 0 1 0 .58 .3M.58 .3C.58 .62 .38 .88 .12 .98'],
+  '.':[.12, embDot(.06, .93)],
+  ',':[.14, embDot(.09, .93) + 'M.1 .95L.03 1.12'],
+  ':':[.12, embDot(.06, .35) + embDot(.06, .93)],
+  ';':[.14, embDot(.09, .35) + embDot(.09, .93) + 'M.1 .95L.03 1.12'],
+  '!':[.12, 'M.06 0V.66' + embDot(.06, .93)],
+  '?':[.51, 'M.045 .158A.24 .24 0 1 1 .27 .48V.66' + embDot(.27, .93)],
+  "'":[.1, 'M.05 0V.26'],
+  '"':[.26, 'M.03 0V.26M.23 0V.26'],
+  '-':[.4, 'M0 .55H.4'],
+  '–':[.6, 'M0 .55H.6'],
+  '—':[.8, 'M0 .55H.8'],
+  '/':[.46, 'M.46 -.02L0 1.02'],
+  '\\':[.46, 'M0 -.02L.46 1.02'],
+  '(':[.24, 'M.24 -.05C0 .25 0 .75 .24 1.05'],
+  ')':[.24, 'M0 -.05C.24 .25 .24 .75 0 1.05'],
+  '[':[.22, 'M.22 -.05H0V1.05H.22'],
+  ']':[.22, 'M0 -.05H.22V1.05H0'],
+  '&':[.62, 'M.6 1L.17 .45C.05 .3 .1 .04 .27 .04C.44 .04 .47 .28 .3 .4L.12 .55C-.05 .7 .05 1 .27 1C.42 1 .52 .86 .58 .66'],
+  '+':[.56, 'M.28 .27V.83M0 .55H.56'],
+  '=':[.54, 'M0 .4H.54M0 .7H.54'],
+  '#':[.58, 'M.2 .04L.12 .96M.46 .04L.38 .96M.04 .34H.58M0 .66H.54'],
+  '%':[.58, 'M.56 0L.02 1M.03 .17A.11 .13 0 1 0 .25 .17A.11 .13 0 1 0 .03 .17M.33 .83A.11 .13 0 1 0 .55 .83A.11 .13 0 1 0 .33 .83'],
+  '*':[.46, 'M.23 .04V.46M.03 .14L.43 .36M.43 .14L.03 .36'],
+  '_':[.6, 'M0 1.1H.6'],
+  '<':[.48, 'M.48 .22L0 .55L.48 .88'],
+  '>':[.48, 'M0 .22L.48 .55L0 .88'],
+  '°':[.26, embRing(.13, .14, .11)],
+  '$':[.56, EMB_S + 'M.28 -.1V1.1'],
+  '€':[.64, 'M.632 .173A.3 .3 0 0 0 .06 .3V.7A.3 .3 0 0 0 .632 .827M0 .42H.42M0 .6H.42'],
+  '♥':[.72, 'M.36 .95C.1 .7 0 .55 0 .38C0 .2 .12 .1 .2 .1C.3 .1 .36 .2 .36 .28C.36 .2 .42 .1 .52 .1C.6 .1 .72 .2 .72 .38C.72 .55 .62 .7 .36 .95Z'],
+  '★':[.84, embStar()],
+};
+for (const [a, b] of [['‘', "'"], ['’', "'"], ['´', "'"], ['`', "'"], ['“', '"'], ['”', '"'], ['„', '"'], ['❤', '♥'], ['☆', '★'], ['…', '.']]) EMB_GLYPHS[a] = EMB_GLYPHS[b];
+EMB_GLYPHS['·'] = [.12, embDot(.06, .55)];
+const EMB_MARKS = {
+  0x300:c => `M${c + .07} -.15L${c - .09} -.31`,
+  0x301:c => `M${c - .07} -.15L${c + .09} -.31`,
+  0x302:c => `M${c - .15} -.15L${c} -.3L${c + .15} -.15`,
+  0x303:c => `M${c - .18} -.17C${c - .1} -.31 ${c + .1} -.09 ${c + .18} -.24`,
+  0x306:c => `M${c - .15} -.32A.15 .13 0 0 0 ${c + .15} -.32`,
+  0x307:c => embDot(c, -.2),
+  0x308:c => embDot(c - .14, -.2) + embDot(c + .14, -.2),
+  0x30A:c => embRing(c, -.24, .07),
+  0x30C:c => `M${c - .15} -.3L${c} -.15L${c + .15} -.3`,
+  0x327:c => `M${c} 1V1.08C${c + .13} 1.08 ${c + .13} 1.24 ${c - .07} 1.24`,
+};
+const embCache = new Map();
+function embGlyph(ch){            // {w, path} or null when we have no glyph (the fallback font draws it)
+  if (embCache.has(ch)) return embCache.get(ch);
+  const [base, ...marks] = [...ch.normalize('NFD')];
+  const gl = EMB_GLYPHS[base];
+  const out = gl && marks.every(m => EMB_MARKS[m.codePointAt(0)])
+    ? {w:gl[0], path:new Path2D(gl[1] + marks.map(m => EMB_MARKS[m.codePointAt(0)](gl[0] / 2)).join(''))} : null;
+  embCache.set(ch, out);
+  return out;
+}
+// small seeded generator: a letter keeps its quirks while more text is typed after it
+function embRng(i, code, salt){
+  let s = (i * 374761393 + code * 668265263 + salt * 1442695041) >>> 0;
+  return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const EMB_TAPES = {auto:'#1d1f22', navy:INKS.navy, red:INKS.red};
+const EMB = {adv:.92, lead:.4, height:1.95};   // in cap heights: wheel pitch, blank tape at each end, tape height
+
+// Draws the tape centred on the current origin. C = cap height in px; shrinks to fit maxW.
+function paintLabel(g, text, C, maxW, tape){
+  // Turkish capitals (i → İ) when the UI is Turkish or the text itself is
+  const chars = [...text.toLocaleUpperCase(lang === 'tr' || /[ğşıİĞŞ]/.test(text) ? 'tr-TR' : 'en-US')];
+  const widthAt = c => (chars.length * EMB.adv + 2 * EMB.lead) * c;
+  if (widthAt(C) > maxW) C = maxW / widthAt(1);
+  const W = widthAt(C), H = EMB.height * C;
+  // the wheel has a fixed pitch, but every squeeze lands a little off: spacing, baseline, tilt and pressure wander
+  const lay = chars.map((ch, i) => {
+    const r = embRng(i, ch.codePointAt(0), 7);
+    return {ch, i, gl:ch.trim() ? embGlyph(ch) : null, dx:(r() - .5) * .07, dy:(r() - .5) * .075, rot:(r() - .5) * .05, p:.84 + r() * .16};
+  });
+  // tape: glossy plastic with cutter-angled ends
   g.save();
-  g.translate(cx * k, cy * k); g.rotate(rot - .02);
-  g.font = font(size);
-  let track = size * .2;
-  const measure = () => { const w = chars.map(c => c === ' ' ? size * .45 : g.measureText(c).width); return [w, w.reduce((a, b) => a + b, 0) + track * (chars.length - 1)]; };
-  let [widths, total] = measure();
-  const maxW = len * .8 * k - size * 1.4;
-  if (total > maxW){ const f = maxW / total; size *= f; track *= f; g.font = font(size); [widths, total] = measure(); }
-  const tw = total + size * 1.4, th = size * 1.55;
-  g.shadowColor = 'rgba(0,0,0,.28)'; g.shadowBlur = size * .25; g.shadowOffsetY = size * .08;
+  g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = C * .3; g.shadowOffsetY = C * .1;
   g.fillStyle = tape;
-  g.beginPath();
-  const nick = size * .14;           // the cutter leaves slightly angled ends
-  g.moveTo(-tw / 2 + nick, -th / 2); g.lineTo(tw / 2, -th / 2); g.lineTo(tw / 2 - nick, th / 2); g.lineTo(-tw / 2, th / 2); g.closePath();
+  const nick = C * .16;
+  g.beginPath(); g.moveTo(-W / 2 + nick, -H / 2); g.lineTo(W / 2, -H / 2); g.lineTo(W / 2 - nick, H / 2); g.lineTo(-W / 2, H / 2); g.closePath();
   g.fill();
   g.shadowColor = 'transparent';
-  const sheen = g.createLinearGradient(0, -th / 2, 0, th / 2);
-  sheen.addColorStop(0, 'rgba(255,255,255,.16)'); sheen.addColorStop(.45, 'rgba(255,255,255,0)'); sheen.addColorStop(1, 'rgba(0,0,0,.12)');
+  const sheen = g.createLinearGradient(0, -H / 2, 0, H / 2);
+  sheen.addColorStop(0, 'rgba(255,255,255,.2)'); sheen.addColorStop(.1, 'rgba(255,255,255,.07)');
+  sheen.addColorStop(.5, 'rgba(255,255,255,0)'); sheen.addColorStop(.92, 'rgba(0,0,0,.1)'); sheen.addColorStop(1, 'rgba(0,0,0,.2)');
   g.fillStyle = sheen; g.fill();
-  g.textBaseline = 'middle';
-  let x = -total / 2;
-  chars.forEach((c, i) => {
-    const j = jit[i], ox = x + j.dx * size, oy = j.dy * size;
-    g.save(); g.translate(ox + widths[i] / 2, oy); g.rotate(j.r); g.translate(-widths[i] / 2, 0);
-    // stretched plastic around each letter, then the recess shadow, then the raised face
-    g.fillStyle = 'rgba(255,255,255,.12)'; g.shadowColor = 'rgba(255,255,255,.35)'; g.shadowBlur = size * .12; g.fillText(c, 0, 0);
-    g.shadowColor = 'transparent';
-    g.fillStyle = 'rgba(0,0,0,.4)'; g.fillText(c, size * .025, size * .045);
-    g.fillStyle = `rgba(250,250,247,${j.a})`; g.fillText(c, 0, 0);
-    g.restore();
-    x += widths[i] + track;
-  });
+  g.restore();
+  // letters: a mask (shape of the raised plastic) and a face (the whitened top, with streaks and nicks)
+  const pad = Math.ceil(C * .7), ow = Math.ceil(W) + 2 * pad, oh = Math.ceil(H) + 2 * pad, ox = ow / 2, oy = oh / 2;
+  const mask = mk(ow, oh), mg = mask.getContext('2d'), face = mk(ow, oh), fg = face.getContext('2d');
+  const x0 = -W / 2 + EMB.lead * C;
+  const tex = Math.min(1, Math.max(0, (C - 14) / 40));   // texture fades out when the letters are only a few pixels tall
+  for (const L of lay){
+    const cell = x0 + L.i * EMB.adv * C;
+    if (!L.gl){
+      if (!L.ch.trim()) continue;
+      for (const c of [mg, fg]){         // no glyph for this character: a condensed system font stands in
+        c.setTransform(1, 0, 0, 1, ox + cell + EMB.adv * C / 2, oy + C * (.5 + L.dy));
+        c.font = `${C * 1.42}px 'Pathway Gothic One', 'Arial Narrow', sans-serif`; c.textAlign = 'center';
+        c.globalAlpha = L.p; c.fillStyle = '#fff'; c.fillText(L.ch, 0, 0);
+      }
+      continue;
+    }
+    const w = L.gl.w, r = embRng(L.i, L.ch.codePointAt(0), 11);
+    const place = c => {
+      c.setTransform(C, 0, 0, C, ox + cell + ((EMB.adv - w) / 2 + L.dx) * C, oy + (L.dy - .5) * C);
+      c.translate(w / 2, .5); c.rotate(L.rot); c.translate(-w / 2, -.5);
+      c.lineCap = c.lineJoin = 'round'; c.strokeStyle = '#fff';
+    };
+    const lumps = [], groove = [];
+    for (let n = 0; n < 8; n++){ lumps.push(.02 + r() * .07, .03 + r() * .12); groove.push(.08 + r() * .4, .05 + r() * .3); }
+    const off1 = r(), off2 = r();
+    for (const c of [mg, fg]){
+      place(c); c.globalAlpha = L.p;
+      c.globalCompositeOperation = 'source-over';
+      c.setLineDash([]); c.lineWidth = EMB_SW * .94; c.stroke(L.gl.path);
+      c.setLineDash(lumps); c.lineDashOffset = off1; c.lineWidth = EMB_SW * (1 + .14 * tex); c.stroke(L.gl.path);   // uneven edges
+    }
+    place(fg);
+    fg.globalCompositeOperation = 'destination-out';
+    fg.setLineDash(groove); fg.lineDashOffset = off2; fg.lineWidth = EMB_SW * .3; fg.globalAlpha = (.26 + r() * .18) * (.3 + .7 * tex);
+    fg.stroke(L.gl.path);                                       // the ridge line where the plastic folds
+    fg.setLineDash([]);
+    for (let n = 0; n < 24; n++){                               // nicks and pores in the whitened plastic
+      const sx = -.08 + r() * (w + .16), sy = -.08 + r() * 1.16, sr = .008 + r() * .022;
+      fg.globalAlpha = (.4 + r() * .5) * tex; fg.beginPath(); fg.arc(sx, sy, sr, 0, Math.PI * 2); fg.fillStyle = '#000'; fg.fill();
+    }
+  }
+  for (const c of [mg, fg]){ c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; }
+  // a touch of the tape colour shows through the stretched plastic
+  fg.globalCompositeOperation = 'source-atop'; fg.globalAlpha = .1; fg.fillStyle = tape; fg.fillRect(0, 0, ow, oh);
+  fg.globalCompositeOperation = 'source-over'; fg.globalAlpha = 1;
+  const dark = mk(ow, oh), dg = dark.getContext('2d');
+  dg.drawImage(mask, 0, 0); dg.globalCompositeOperation = 'source-in'; dg.fillStyle = '#000'; dg.fillRect(0, 0, ow, oh);
+  g.save();
+  g.globalAlpha = .5; g.drawImage(dark, -ox + C * .03, -oy + C * .05);          // raised letters shade the tape below-right
+  g.globalAlpha = .22; g.drawImage(mask, -ox - C * .02, -oy - C * .03);         // and catch the light on their upper edge
+  g.globalAlpha = 1; g.drawImage(face, -ox, -oy);
+  g.restore();
+  return {W, H, C};
+}
+function drawLabel(g, text, cx, cy, len, thick, rot, k){
+  g.save();
+  g.translate(cx * k, cy * k); g.rotate(rot - .02);
+  paintLabel(g, text, thick * .27 * k, len * .86 * k, EMB_TAPES[st.ink] || EMB_TAPES.auto);
   g.restore();
 }
 
@@ -1998,7 +2151,16 @@ bindSeg('orientSeg', v => { st.orient = v; st.panX = st.panY = .5; updateFormatI
 const FONT_LOAD = {caveat:'40px Caveat', marker:"40px 'Permanent Marker'", label:"40px 'Pathway Gothic One'", thermal:"500 40px 'IBM Plex Mono'"};
 const loadCaptionFont = () => document.fonts.load(FONT_LOAD[st.font], st.caption || 'A').then(() => requestRender());
 bindSeg('fontSeg', v => { st.font = v; toView('card'); loadCaptionFont(); requestRender(); });
-bindSeg('inkSeg', v => { st.ink = v; toView('card'); requestRender(); });
+bindSeg('inkSeg', v => { st.ink = v; toView('card'); requestRender(); paintLabelSwatch(); });
+// the LABEL button shows a real piece of tape in the chosen colour
+function paintLabelSwatch(){
+  const img = $('embSwatch'); if (!img) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2) * 2, C = 8 * dpr, txt = t('fontLabel');
+  const c = mk(([...txt].length * EMB.adv + 2 * EMB.lead) * C + 6 * dpr, EMB.height * C + 6 * dpr), g = c.getContext('2d');
+  g.translate(c.width / 2, c.height / 2); g.rotate(-.025);
+  paintLabel(g, txt, C, c.width, EMB_TAPES[st.ink] || EMB_TAPES.auto);
+  img.src = c.toDataURL();
+}
 function syncWm(){ setSeg('wmSeg', st.wm.mode); $('wmAlphaField').hidden = st.wm.mode === 'none'; sliderEls.wmAlpha.set(st.wm.alpha); }
 bindSeg('wmSeg', v => { st.wm.mode = v; store('wm', st.wm); syncWm(); if (v !== 'none') wmFont(); toView('card'); requestRender(); });
 syncWm(); if (st.wm.mode !== 'none') wmFont();

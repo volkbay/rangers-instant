@@ -8,6 +8,12 @@ A single-file browser app that turns digital photos into Instax / Polaroid style
 
 ## Sürümler / Releases
 
+### v1.6
+- ETİKET yazı stili yeniden çizildi: kendi kabartma etiket harflerimiz (hazır font yok, lisans derdi yok). Harfler kalıpla basılmış gibi beyazlaşmış, hafif kabarık ve dokulu; büyük yazıda doku belirginleşir, küçük yazıda temiz kalır.
+- Harf aralığı, satır çizgisi, eğim ve baskı gücü harf harf hafifçe oynuyor; yazarken önceki harfler yerinden kıpırdamıyor.
+- Türkçe büyük harfler doğru: i → İ (arayüz İngilizce olsa bile yazı Türkçeyse), Ç Ğ İ Ö Ş Ü ve Â Î Û gibi şapkalı/noktalı harfler, rakamlar, noktalama, ♥ ve ★.
+- "ETİKET" düğmesi artık seçili renkteki gerçek bir şerit parçasını gösteriyor.
+
 ### v1.5
 - Baskı sayfalarında kareler tam piksele oturuyor ve 1:1 kopyalanıyor; önceden yarım piksel kayma ve %0,02 ölçek farkı yüzünden tüm kare yeniden örnekleniyor, hafif yumuşuyordu.
 - Baskı keskinleştirmesi artık yalnızca baskı dosyasına uygulanıyor (telafi gibi); önizlemede görmek için "Telafi ve keskinleştirmeyi önizlemede de göster".
